@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Incheon metro simulation</title>
+<meta name="claude:search" content="Simulation of two Incheon metro lines with 30 trains each, a web version of a C++ and SFML student project. Watch trains leave their turnaround zones, stop at stations and pick up passengers on a black network map, with a live table for every train.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* layout: intro and controls, then line 2 table | black map | line 1 table, as in the original window */
+:root{--bg:#f4f6f8;--surface:#fff;--ink:#22272e;--muted:#5a6572;--rule:#dbe2e8;--accent:#14699e;--on-accent:#fff;--one:#2434c9;--two:#a85500}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15181c;--surface:#1f2329;--ink:#e8ecf0;--muted:#a2adb9;--rule:#323941;--accent:#63b8ee;--on-accent:#10151a;--one:#8b97ff;--two:#ff9d3c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#15181c;--surface:#1f2329;--ink:#e8ecf0;--muted:#a2adb9;--rule:#323941;--accent:#63b8ee;--on-accent:#10151a;--one:#8b97ff;--two:#ff9d3c;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 Inter,system-ui,sans-serif;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1380px;margin:0 auto;padding-block:28px 40px}
+h1,h2{font-family:'Space Grotesk',Inter,system-ui,sans-serif;line-height:1.15;margin:0;text-wrap:balance}
+h1{font-size:clamp(1.8rem,5vw,2.6rem);letter-spacing:-.02em;margin-top:8px}
+h2{font-size:1.1rem}
+a{color:var(--accent)}
+a:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.lead{margin:8px 0 0;max-width:62em}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:18px 0 14px}
+button{font:600 .9rem Inter,system-ui,sans-serif;border:1.5px solid var(--accent);border-radius:6px;padding:6px 14px;background:transparent;color:var(--accent);cursor:pointer}
+button.main,button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
+.speeds{display:flex;gap:4px}
+.clock{margin:0 0 0 auto;color:var(--muted);font-variant-numeric:tabular-nums}
+.clock b{color:var(--ink)}
+.board{display:grid;grid-template-columns:250px minmax(0,1fr) 250px;gap:16px;align-items:start}
+.screen{background:#000;border-radius:10px;overflow:hidden}
+.scroll{overflow-x:auto}
+canvas{display:block;width:100%;height:auto;margin:0 auto;max-width:max(640px,calc((100vh - 60px) * 1.12))}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;list-style:none;margin:0;padding:10px 14px;color:#d5dbe1;font-size:.8rem;border-top:1px solid #262626}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+.panel{background:var(--surface);border:1px solid var(--rule);border-radius:10px;padding:12px 10px}
+.panel h2{margin:0 4px 8px}
+#line1 h2{color:var(--one)}
+#line2 h2{color:var(--two)}
+table{width:100%;border-collapse:collapse;font-size:.78rem;line-height:1.5;font-variant-numeric:tabular-nums}
+th{font-weight:500;color:var(--muted);text-align:right;padding:0 4px 4px}
+td{text-align:right;padding:0 4px;border-top:1px solid var(--rule)}
+th:last-child,td:last-child{text-align:left;padding-left:10px}
+@media (max-width:1150px){
+ .board{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .screen{grid-column:1/-1;grid-row:1}
+}
+@media (max-width:680px){
+ canvas{min-width:640px}
+ .clock{margin-left:0}
+}
+@media (max-width:560px){
+ .board{grid-template-columns:minmax(0,1fr)}
+}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+<header>
+  <a href="https://matt44774.github.io/">Matthieu Hubert portfolio</a>
+  <h1>Incheon metro simulation</h1>
+  <p class="lead">Two lines with 30 trains each. Trains leave the turnaround zones one by one, brake into stations and pick up passengers. A C++ and SFML student project by Matthieu Hubert and Cyprien Delrue, ported here to JavaScript. <a href="https://www.youtube.com/watch?v=_3aO38vQ5QU" target="_blank" rel="noopener">Watch the video of the original</a>.</p>
+</header>
+
+<div class="controls">
+  <button type="button" id="play" class="main">Pause</button>
+  <div class="speeds" role="group" aria-label="Simulation speed">
+    <button type="button" data-speed="1" aria-pressed="false">1×</button>
+    <button type="button" data-speed="5" aria-pressed="true">5×</button>
+    <button type="button" data-speed="20" aria-pressed="false">20×</button>
+  </div>
+  <button type="button" id="restart">Restart from 0</button>
+  <p class="clock">Simulated time <b id="time"></b></p>
+</div>
+
+<div class="board">
+  <section class="panel" id="line2">
+    <h2>Line 2</h2>
+    <table><thead><tr><th scope="col">Train</th><th scope="col">On board</th><th scope="col">m/s</th><th scope="col">Direction</th></tr></thead><tbody></tbody></table>
+  </section>
+  <div class="screen">
+    <div class="scroll"><canvas id="map" role="img" aria-label="Map of the two metro lines with the trains and the number of passengers waiting at each station"></canvas></div>
+    <ul class="legend">
+      <li><i style="background:#0ff"></i>Line 1 outbound</li>
+      <li><i style="background:#ba55d3"></i>Line 1 return</li>
+      <li><i style="background:#0f0"></i>Line 2 outbound</li>
+      <li><i style="background:#ff0"></i>Line 2 return</li>
+      <li><i style="background:#fff"></i>Turnaround zone</li>
+      <li>Numbers: passengers waiting</li>
+    </ul>
+  </div>
+  <section class="panel" id="line1">
+    <h2>Line 1</h2>
+    <table><thead><tr><th scope="col">Train</th><th scope="col">On board</th><th scope="col">m/s</th><th scope="col">Direction</th></tr></thead><tbody></tbody></table>
+  </section>
+</div>
+</div>
+
+<script>
+// JavaScript port of the C++ metro simulation by Matthieu Hubert and Cyprien Delrue
+// (ProjetMetro.h / ProjetMetro.cpp). Kept close to the original so both can be compared step by step.
+const METRO = (() => {
+  const LINE1 = ["Gyeyang", "Bakchon", "Gyesan", "Jakjeon", "Bupyeong-gu Office", "Bupyeong", "Bupyeongsamgeori", "Incheon City Hall",
+    "Incheon Bus Terminal", "Sinyeonsu", "Dongchun", "Campus Town", "BIT Zone", "Central Park", "Songdo Moonlight Festival Park"];
+  const LINE2 = ["Geomdan Oryu", "Wanggil", "Geomdan Sageori", "Majeon", "Wanjeong", "Geomam", "Asiad Stadium", "Seongnam", "Incheon Gajwa",
+    "Juan National Industrial Complex", "Citizens Park", "Incheon City Hall", "Moraenae Market", "Namdong-gu Office", "Unyeon"];
+  const SEATS = 800;
+
+  // rng: function returning an unsigned 32-bit integer
+  function create(rng) {
+    const randInt = (min, max) => min + (rng() % (max - min + 1));
+    const randReal = () => rng() / 4294967296;
+    let time = 0;
+
+    function makeStations(names, terminusA, terminusB, busy) {
+      const list = [];
+      for (let i = 0; i < 15; i++) {
+        const factor = i / 15, base = 100 * factor;
+        // the original tests line 1 names for both lines; kept as is
+        const name = LINE1[i];
+        let out = name === terminusA ? randInt(1, 60) : Math.trunc(Math.max(0, base * (1 - randReal())));
+        let back = Math.trunc(Math.max(0, base * randReal()));
+        if (name === terminusB) out = 0;
+        if (name === terminusA) back = 0;
+        if (busy.includes(name)) { out *= 2; back *= 2; }
+        out = Math.trunc(Math.max(0, out * (1 - factor)));
+        back = Math.trunc(Math.max(0, back * factor));
+        list.push({ rank: i, back: false, people: out }, { rank: i, back: true, people: back });
+      }
+      return list;
+    }
+
+    const stations = [
+      makeStations(LINE1, "Gyeyang", "Songdo Moonlight Festival Park", ["Bupyeong-gu Office", "Incheon City Hall", "Incheon Bus Terminal"]),
+      makeStations(LINE2, "Geomdan Oryu", "Unyeon", ["Seongnam", "Incheon City Hall", "Namdong-gu Office"])
+    ];
+    const trains = [0, 1].map(() => Array.from({ length: 30 }, (_, i) => ({
+      num: i + 1, back: i >= 15, pos: i >= 15 ? 16000 : 0, speed: 0, passengers: 0, pause: 0, urgent: false, urgentTime: 0
+    })));
+
+    function emergency(t) { t.urgent = true; t.urgentTime = 3; t.speed = 0; }
+
+    function addPassengers(s) {
+      let min = 0, max = 3;
+      const r = s.rank;
+      if (r <= 3 && !s.back) { min = 2; max = 4; }
+      else if (r > 3 && r <= 7 && !s.back) { min = 1; max = 4; }
+      else if (r > 7 && r <= 10 && !s.back) max = 3;
+      else if (r > 10 && !s.back) max = 1;
+      else if (r <= 3 && s.back) max = 1;
+      else if (r > 3 && r <= 7 && s.back) max = 3;
+      else if (r > 7 && r <= 10 && s.back) { min = 1; max = 4; }
+      else if (r > 10 && s.back) { min = 2; max = 4; }
+      s.people += randInt(min, max);
+    }
+
+    function alight(s, t) {
+      let div = 4;
+      const r = s.rank;
+      if (r <= 3 && !s.back) div = 8;
+      else if (r > 3 && r <= 8 && !s.back) div = 4;
+      else if (r > 8 && !s.back) div = 2;
+      else if (r <= 3 && s.back) div = 2;
+      else if (r > 3 && r <= 8 && s.back) div = 4;
+      else if (r > 8 && s.back) div = 8;
+      t.passengers -= randInt(Math.trunc(t.passengers / div), t.passengers);
+    }
+
+    function board(s, t) {
+      const n = Math.min(s.people, SEATS - t.passengers);
+      t.passengers += n;
+      s.people -= n;
+    }
+
+    function update(t, list) {
+      if (t.urgent) {
+        // emergency stop: wait 3 steps, then crawl at 10 m/s to the next station
+        if (t.urgentTime > 0) --t.urgentTime;
+        else {
+          t.speed = 10;
+          t.pos += t.speed;
+          if (t.pos % 1000 === 0) t.urgent = false;
+        }
+      } else if (t.pause > 0) {
+        --t.pause;
+      } else {
+        t.pos += t.speed;
+        if (t.pos >= 31400 && t.back) { t.pos = 0; t.back = false; }
+        else if (t.pos >= 16000 && !t.back) t.back = true;
+        const m = t.pos % 1000;
+        if ((m >= 850 && t.speed > 0 && m <= 940) || (m === 0 && t.speed === 10)) t.speed -= 10;
+        else if (m < 850) { if (t.speed < 50) t.speed += 10; }
+        if (m === 0 && t.speed === 0 && (t.pos < 16000 || 17000 <= t.pos)) {
+          const index = t.back ? -2 * Math.trunc((t.pos - 17000) / 1000) + 29 : t.pos / 500 - 2;
+          const s = list[index];
+          // at position 0 the C++ reads stations[-2] (out of bounds); here there is simply no station
+          if (!s) return;
+          t.pause = Math.trunc((s.people + t.passengers) / 100) + 1;
+          if ((t.back && index === 1) || (!t.back && index === 28)) t.passengers = 0;
+          else alight(s, t);
+          board(s, t);
+        }
+      }
+    }
+
+    function check(line) {
+      const list = trains[line];
+      for (let i = 1; i < list.length; i++) {
+        if (Math.abs(list[i - 1].pos - list[i].pos) <= 50 && time > 500) emergency(list[i]);
+      }
+      // the supervisor's rare random breakdown (same odds as the original)
+      if (randInt(0, 1410065408) === 0) {
+        const t = list[randInt(0, 1410065408)];
+        if (t) emergency(t);
+      }
+    }
+
+    function step() {
+      check(0);
+      check(1);
+      for (let line = 0; line < 2; line++) {
+        for (const s of stations[line]) {
+          if (!((s.rank === 0 && s.back) || (s.rank === 14 && !s.back))) addPassengers(s);
+        }
+        const list = trains[line];
+        const km = i => Math.trunc(list[i].pos / 1000);
+        for (let i = 0; i < list.length; i++) {
+          // a train leaves only once the one ahead is further along
+          if ((i !== 0 && km(i - 1) > km(i)) || i === 0 || i === 15 || (km(i - 1) < 2 && km(i) > 20)) {
+            update(list[i], stations[line]);
+          }
+        }
+      }
+      time++;
+    }
+
+    return { trains, stations, step, get time() { return time; } };
+  }
+
+  // Where the original window draws a train (top-left corner of its 20 px dot), by line and position in metres.
+  function trainPoint(line, pos) {
+    const seg = Math.trunc(pos / 1000), m = Math.trunc((pos % 1000) / 10);
+    if (seg > 31) return null;
+    const at = (x, y, color) => ({ x, y, color });
+    if (line === 0) {
+      const out = "l1out", back = "l1back";
+      if (seg === 0) return m < 50 ? at(1250, 100, out) : at(1300 - m, 100, out);
+      if (seg <= 2) return at(1300 - 100 * seg - m, 100, out);
+      if (seg <= 9) return at(1000, 100 * (seg - 2) + m, out);
+      if (seg <= 14) return at(1000 - 100 * (seg - 10) - m, 800, out);
+      if (seg === 15) return m < 50 ? at(500 - m, 800, out) : at(450, 800, out);
+      if (seg === 16) return m < 50 ? at(450, 812, back) : at(400 + m, 812, back);
+      if (seg <= 21) return at(500 + 100 * (seg - 17) + m, 812, back);
+      if (seg <= 28) return at(1012, 800 - 100 * (seg - 22) - m, back);
+      if (seg <= 30) return at(1000 + 100 * (seg - 29) + m, 112, back);
+      return m < 50 ? at(1200 + m, 112, back) : at(1250, 112, out);
+    }
+    const out = "l2out", back = "l2back";
+    if (seg === 0) return m < 50 ? at(350, 100, out) : at(300 + m, 100, out);
+    if (seg <= 3) return at(400 + 100 * (seg - 1) + m, 100, out);
+    if (seg <= 8) return at(700, 100 + 100 * (seg - 4) + m, out);
+    if (seg <= 14) return at(700 + 100 * (seg - 9) + m, 600, out);
+    if (seg === 15) return m < 50 ? at(1300 + m, 600, out) : at(1350, 600, out);
+    if (seg === 16) return m < 50 ? at(1350, 612, back) : at(1400 - m, 612, back);
+    if (seg <= 22) return at(1300 - 100 * (seg - 17) - m, 612, back);
+    if (seg <= 27) return at(712, 600 - 100 * (seg - 23) - m, back);
+    if (seg <= 30) return at(700 - 100 * (seg - 28) - m, 112, back);
+    return m < 50 ? at(400 - m, 112, back) : at(350, 112, out);
+  }
+
+  // Top-left corner of station k (0..14) on each line.
+  function stationPoint(line, k) {
+    if (line === 0) return k <= 2 ? [1200 - 100 * k, 100] : k <= 9 ? [1000, 200 + 100 * (k - 3)] : [900 - 100 * (k - 10), 800];
+    return k <= 3 ? [400 + 100 * k, 100] : k <= 8 ? [700, 200 + 100 * (k - 4)] : [800 + 100 * (k - 9), 600];
+  }
+
+  // Top-left corner of the two waiting-passenger counts of station k: [outbound, return].
+  function countPoints(line, k) {
+    const [x, y] = stationPoint(line, k);
+    if (line === 0) return [[x - 20, y - 25], k >= 3 && k <= 9 ? [x + 30, y - 25] : [x - 20, y + 25]];
+    return [k === 11 ? [x + 40, y + 25] : [x - 20, y - 25], k >= 4 && k <= 8 ? [x + 20, y - 25] : [x - 20, y + 25]];
+  }
+
+  return { LINE1, LINE2, create, trainPoint, stationPoint, countPoints };
+})();
+if (typeof module !== "undefined") module.exports = METRO;
+
+</script>
+<script>
+(function () {
+  var VIEW = { x: 335, y: 62, w: 1065, h: 948 };
+  var COLORS = { l1out: '#0ff', l1back: '#ba55d3', l2out: '#0f0', l2back: '#ff0' };
+  var canvas = document.getElementById('map'), ctx = canvas.getContext('2d');
+  var rows = ['#line1', '#line2'].map(function (id) {
+    var body = document.querySelector(id + ' tbody'), list = [];
+    for (var i = 1; i <= 30; i++) {
+      var tr = body.insertRow();
+      var cells = [0, 1, 2, 3].map(function () { return tr.insertCell(); });
+      cells[0].textContent = i;
+      list.push(cells);
+    }
+    return list;
+  });
+  var sim, speed = 5, running = !matchMedia('(prefers-reduced-motion: reduce)').matches, last = null, pending = 0;
+
+  function random() { return (Math.random() * 4294967296) >>> 0; }
+  function start(warmup) {
+    sim = METRO.create(random);
+    for (var i = 0; i < warmup; i++) sim.step();
+    render();
+  }
+
+  function rect(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); }
+  // same convention as SFML: (x, y) is the top-left corner of the circle
+  function dot(x, y, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x + r, y + r, r, 0, 2 * Math.PI); ctx.fill(); }
+
+  function drawMap() {
+    var k = canvas.width / VIEW.w;
+    ctx.setTransform(k, 0, 0, k, -VIEW.x * k, -VIEW.y * k);
+    rect(VIEW.x, VIEW.y, VIEW.w, VIEW.h, '#000');
+    [[360, 112], [1312, 612], [460, 812], [1210, 112]].forEach(function (p) { rect(p[0], p[1], 50, 5, '#fff'); });
+    [[350, 100], [1350, 600], [450, 800], [1250, 100]].forEach(function (p) { dot(p[0], p[1], 15, '#fff'); });
+    rect(410, 112, 300, 5, '#ff8c00'); rect(712, 112, 5, 500, '#ff8c00'); rect(712, 612, 600, 5, '#ff8c00');
+    rect(500, 812, 500, 5, '#00f'); rect(1012, 112, 5, 700, '#00f'); rect(1000, 112, 200, 5, '#00f');
+
+    ctx.textBaseline = 'top';
+    for (var line = 0; line < 2; line++) {
+      for (var s = 0; s < 15; s++) {
+        if (line === 1 && s === 11) continue; // interchange, drawn by line 1
+        var p = METRO.stationPoint(line, s), hub = line === 0 && s === 7;
+        dot(p[0], p[1], 15, hub ? '#f00' : line === 0 ? '#00f' : '#ff8200');
+        ctx.save();
+        ctx.translate(p[0] + 40, p[1] + 25);
+        ctx.rotate(Math.PI / 3);
+        ctx.font = '14px Arial, Helvetica, sans-serif';
+        ctx.fillStyle = hub ? '#ff5c5c' : line === 0 ? '#8b97ff' : '#ff9d3c';
+        ctx.fillText((line === 0 ? METRO.LINE1 : METRO.LINE2)[s], 0, 0);
+        ctx.restore();
+      }
+    }
+    ctx.font = '16px Arial, Helvetica, sans-serif';
+    for (line = 0; line < 2; line++) {
+      for (s = 0; s < 15; s++) {
+        var at = METRO.countPoints(line, s), colors = line === 0 ? [COLORS.l1out, COLORS.l1back] : [COLORS.l2out, COLORS.l2back];
+        for (var d = 0; d < 2; d++) {
+          ctx.fillStyle = colors[d];
+          ctx.fillText(sim.stations[line][2 * s + d].people, at[d][0], at[d][1]);
+        }
+      }
+    }
+    for (line = 0; line < 2; line++) {
+      sim.trains[line].forEach(function (t) {
+        var q = METRO.trainPoint(line, t.pos);
+        if (q) dot(q.x, q.y, 10, COLORS[q.color]);
+      });
+    }
+  }
+
+  function render() {
+    drawMap();
+    sim.trains.forEach(function (list, line) {
+      list.forEach(function (t, i) {
+        var c = rows[line][i];
+        c[1].textContent = t.passengers;
+        c[2].textContent = t.speed;
+        c[3].textContent = t.back ? 'Return' : 'Outbound';
+      });
+    });
+    var sec = sim.time, h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60;
+    document.getElementById('time').textContent = (h ? h + ' h ' : '') + m + ' min ' + String(sec % 60).padStart(2, '0') + ' s';
+  }
+
+  function resize() {
+    var width = Math.round(canvas.clientWidth * (window.devicePixelRatio || 1));
+    if (width && width !== canvas.width) {
+      canvas.width = width;
+      canvas.height = Math.round(width * VIEW.h / VIEW.w);
+      if (sim) drawMap();
+    }
+  }
+
+  // one simulation step per simulated second, as in the original (which runs at 1x)
+  function frame(now) {
+    if (running && last !== null) {
+      pending += Math.min(now - last, 250) / 1000 * speed;
+      var moved = false;
+      while (pending >= 1) { sim.step(); pending -= 1; moved = true; }
+      if (moved) render();
+    }
+    last = now;
+    requestAnimationFrame(frame);
+  }
+
+  var play = document.getElementById('play');
+  play.textContent = running ? 'Pause' : 'Play';
+  play.addEventListener('click', function () { running = !running; play.textContent = running ? 'Pause' : 'Play'; });
+  document.querySelectorAll('[data-speed]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      speed = +b.dataset.speed;
+      document.querySelectorAll('[data-speed]').forEach(function (o) { o.setAttribute('aria-pressed', o === b); });
+    });
+  });
+  document.getElementById('restart').addEventListener('click', function () { pending = 0; start(0); });
+
+  resize();
+  start(300); // open with the trains already spread over the lines
+  resize();
+  window.addEventListener('resize', resize);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
